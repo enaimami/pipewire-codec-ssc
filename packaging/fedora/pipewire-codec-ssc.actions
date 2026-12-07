@@ -1,0 +1,3 @@
+# dnf5 actions plugin (libdnf5-plugin-actions)
+# Rebuild the SSC codec plugin when pipewire-libs is installed or upgraded.
+post_transaction:pipewire-libs:in::/usr/lib/pipewire-codec-ssc/rebuild

@@ -1,0 +1,4 @@
+// pipewire-codec-ssc: rebuild the SSC codec plugin after dpkg runs.
+// The rebuild script exits immediately when the plugin is already built for the
+// installed PipeWire version, so this is cheap on unrelated upgrades.
+DPkg::Post-Invoke { "[ -x /usr/lib/pipewire-codec-ssc/rebuild ] && /usr/lib/pipewire-codec-ssc/rebuild || true"; };

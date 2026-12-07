@@ -1,0 +1,14 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = libpipewire
+Target = pipewire
+Target = pipewire-codec-ssc
+
+[Action]
+Description = Rebuilding Samsung SSC Bluetooth codec plugin for PipeWire...
+When = PostTransaction
+Exec = /usr/lib/pipewire-codec-ssc/rebuild
+Depends = gcc
+Depends = curl

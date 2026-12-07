@@ -1,0 +1,12 @@
+post_install() {
+	echo "==> The SSC plugin was built by the pacman hook."
+	echo "==> Activate it with: systemctl --user restart wireplumber"
+}
+
+post_remove() {
+	for d in /usr/lib/spa-0.2/bluez5; do
+		rm -f "$d/libspa-codec-bluez5-lc3plus.so"
+	done
+	rm -rf /var/cache/pipewire-codec-ssc
+	echo "==> SSC plugin removed. Run: systemctl --user restart wireplumber"
+}

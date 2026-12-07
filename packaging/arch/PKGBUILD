@@ -1,0 +1,40 @@
+# Maintainer: enaimami <https://github.com/enaimami>
+#
+# Ships sources only. The pacman hook compiles the plugin for the installed PipeWire version
+# and recompiles it after every pipewire/libpipewire upgrade (DKMS-like).
+#
+# Build from a clone of this repository:
+#   cd packaging/arch && makepkg -si
+
+pkgname=pipewire-codec-ssc
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Samsung Seamless Codec (SSC) Bluetooth A2DP codec for PipeWire, rebuilt automatically on upgrades"
+arch=(any)
+url="https://github.com/enaimami/pipewire-codec-ssc"
+license=(MIT BSD-3-Clause)
+depends=(libpipewire wireplumber bluez-libs gcc curl)
+makedepends=(git)
+install=$pkgname.install
+
+# The SSC encoder by WillyBilly06, pinned to a known-good commit
+_enc_commit=94f1896f1b80830554b0cc8deec47ab04130e19f
+source=("samsung-ssc-encoder::git+https://github.com/WillyBilly06/samsung-ssc-encoder.git#commit=$_enc_commit")
+sha256sums=('SKIP')
+
+_repo=$(realpath "$startdir/../..")
+
+package() {
+	local src="$pkgdir/usr/src/$pkgname"
+	local enc="$srcdir/samsung-ssc-encoder"
+
+	install -Dm644 "$_repo/src/a2dp-codec-ssc.c" "$src/a2dp-codec-ssc.c"
+	install -Dm644 -t "$src/encoder/include" "$enc"/include/*.h
+	install -Dm644 -t "$src/encoder/src" "$enc"/src/*.c "$enc"/src/*.h
+
+	install -Dm755 "$_repo/scripts/pipewire-codec-ssc-rebuild" "$pkgdir/usr/lib/$pkgname/rebuild"
+	install -Dm644 "$startdir/$pkgname.hook" "$pkgdir/usr/share/libalpm/hooks/90-$pkgname.hook"
+
+	install -Dm644 "$_repo/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+	install -Dm644 "$enc/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE.encoder"
+}

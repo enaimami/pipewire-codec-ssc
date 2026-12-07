@@ -1,0 +1,154 @@
+#!/bin/bash
+# pipewire-codec-ssc-rebuild — (re)build the SSC A2DP codec plugin for the installed PipeWire.
+#
+# The plugin implements PipeWire's *private* bluez5 codec interface, so it must be compiled
+# against the exact PipeWire version that loads it. This script:
+#   1. detects the installed PipeWire version and its SPA plugin directory,
+#   2. downloads the five private bluez5 source files for that version from PipeWire's GitLab
+#      (cached per version), the public SPA headers come from the distro's dev package,
+#   3. compiles the plugin and installs it atomically as libspa-codec-bluez5-lc3plus.so.
+#
+# It is meant to run from a package-manager hook after every PipeWire upgrade (DKMS-like).
+# It never fails the package transaction: on any error the previous plugin is kept and a
+# warning is printed.
+#
+# Environment overrides (mainly for testing):
+#   SSC_SRC_DIR     plugin + encoder sources   (default /usr/src/pipewire-codec-ssc)
+#   SSC_CACHE_DIR   header cache               (default /var/cache/pipewire-codec-ssc)
+#   SSC_OUT_DIR     SPA bluez5 plugin dir      (default: autodetected)
+#   SSC_PW_VERSION  PipeWire version           (default: autodetected)
+#   SSC_SPA_INCLUDE public SPA headers         (default /usr/include/spa-0.2)
+#
+# Usage: rebuild [--force]   (--force rebuilds even if this version was already built)
+
+set -u
+
+NAME=pipewire-codec-ssc
+SRC_DIR=${SSC_SRC_DIR:-/usr/src/$NAME}
+CACHE_DIR=${SSC_CACHE_DIR:-/var/cache/$NAME}
+SPA_INCLUDE=${SSC_SPA_INCLUDE:-/usr/include/spa-0.2}
+SO=libspa-codec-bluez5-lc3plus.so
+PRIVATE_FILES="media-codecs.h media-codecs.c a2dp-codec-caps.h bap-codec-caps.h rtp.h"
+RAW_URL=https://gitlab.freedesktop.org/pipewire/pipewire/-/raw
+
+info() { echo "==> $NAME: $*"; }
+warn() { echo "==> $NAME: WARNING: $*" >&2; }
+
+OUT_DIR=
+fail() {
+	warn "$*"
+	if [ -n "$OUT_DIR" ] && [ -f "$OUT_DIR/$SO" ]; then
+		warn "the previous plugin was kept; if PipeWire's codec ABI changed, SSC will not load"
+		warn "(audio keeps working with AAC/SBC)."
+	fi
+	warn "retry manually with: sudo /usr/lib/$NAME/rebuild"
+	exit 0
+}
+
+# --- 1. PipeWire version -----------------------------------------------------------------
+detect_version() {
+	local v
+	# "Linked with libpipewire 1.6.12" is the runtime library version on every distro
+	v=$(pipewire --version 2>/dev/null | sed -n 's/^Linked with libpipewire \([0-9.]*\).*/\1/p')
+	[ -n "$v" ] || v=$(pkg-config --modversion libpipewire-0.3 2>/dev/null)
+	if [ -z "$v" ] && command -v pacman >/dev/null; then
+		v=$(pacman -Q libpipewire 2>/dev/null | awk '{print $2}'); v=${v#*:}; v=${v%-*}
+	fi
+	echo "$v"
+}
+ver=${SSC_PW_VERSION:-$(detect_version)}
+[ -n "$ver" ] || fail "could not detect the installed PipeWire version"
+
+# --- 2. SPA bluez5 plugin directory --------------------------------------------------------
+detect_out_dir() {
+	local d
+	d=$(pkg-config --variable=plugindir libspa-0.2 2>/dev/null)
+	if [ -n "$d" ] && [ -f "$d/bluez5/libspa-codec-bluez5-sbc.so" ]; then
+		echo "$d/bluez5"; return
+	fi
+	# Arch: /usr/lib, Fedora: /usr/lib64, Debian/Ubuntu: /usr/lib/<triplet>
+	for d in /usr/lib/spa-0.2/bluez5 /usr/lib64/spa-0.2/bluez5 /usr/lib/*/spa-0.2/bluez5; do
+		if [ -f "$d/libspa-codec-bluez5-sbc.so" ]; then echo "$d"; return; fi
+	done
+}
+OUT_DIR=${SSC_OUT_DIR:-$(detect_out_dir)}
+[ -n "$OUT_DIR" ] || fail "PipeWire's bluez5 plugin directory not found (is the Bluetooth plugin installed?)"
+
+# --- 3. never overwrite a file owned by a real package (e.g. a distro LC3plus build) ------
+if [ -z "${SSC_OUT_DIR:-}" ] && [ -f "$OUT_DIR/$SO" ]; then
+	owner=
+	if command -v pacman >/dev/null; then
+		owner=$(pacman -Qqo "$OUT_DIR/$SO" 2>/dev/null)
+	elif command -v dpkg-query >/dev/null; then
+		owner=$(dpkg-query -S "$OUT_DIR/$SO" 2>/dev/null | cut -d: -f1)
+	elif command -v rpm >/dev/null; then
+		owner=$(rpm -qf --qf '%{NAME}' "$OUT_DIR/$SO" 2>/dev/null) || owner=
+	fi
+	if [ -n "$owner" ] && [ "$owner" != "$NAME" ]; then
+		fail "$OUT_DIR/$SO belongs to package '$owner'; not overwriting it"
+	fi
+fi
+
+# --- 4. prerequisites ------------------------------------------------------------------------
+[ -f "$SPA_INCLUDE/spa/utils/defs.h" ] || \
+	fail "SPA headers missing in $SPA_INCLUDE (Debian/Ubuntu: libspa-0.2-dev, Fedora: pipewire-devel)"
+[ -f /usr/include/bluetooth/bluetooth.h ] || \
+	fail "BlueZ headers missing (Debian/Ubuntu: libbluetooth-dev, Fedora: bluez-libs-devel)"
+command -v cc >/dev/null || fail "no C compiler (cc) found"
+[ -f "$SRC_DIR/a2dp-codec-ssc.c" ] || fail "plugin source not found in $SRC_DIR"
+
+# Skip if already built for this PipeWire version from these sources. Hooks such as apt's
+# DPkg::Post-Invoke run after every transaction; pass --force to rebuild anyway.
+stamp_val="$ver $(cat "$SRC_DIR/a2dp-codec-ssc.c" "$SRC_DIR"/encoder/src/*.c | sha256sum | cut -d' ' -f1)"
+stamp_file=$CACHE_DIR/built
+if [ "${1:-}" != "--force" ] && [ -f "$OUT_DIR/$SO" ] && [ -f "$stamp_file" ] && \
+   [ "$(cat "$stamp_file")" = "$stamp_val" ]; then
+	exit 0
+fi
+
+# --- 5. private bluez5 files for this exact version ---------------------------------------------
+hdr=$CACHE_DIR/$ver
+if [ ! -f "$hdr/.complete" ]; then
+	info "fetching PipeWire $ver bluez5 codec headers"
+	rm -rf "$hdr"
+	mkdir -p "$hdr" || fail "cannot create $hdr"
+	for f in $PRIVATE_FILES; do
+		curl -fsSL --retry 2 --max-time 30 -o "$hdr/$f" "$RAW_URL/$ver/spa/plugins/bluez5/$f" \
+			|| fail "could not download $f for PipeWire $ver (offline, or no such tag)"
+	done
+	touch "$hdr/.complete"
+fi
+
+# --- 6. build and install atomically ---------------------------------------------------------
+tmp=$(mktemp -d) || fail "cannot create a temporary directory"
+trap 'rm -rf "$tmp"' EXIT
+
+# Older PipeWire releases have a slightly different private codec interface; detect it
+compat=()
+h=$hdr/media-codecs.h
+grep -q 'enum media_codec_kind kind;' "$h"         || compat+=(-DSSC_NO_KIND)
+grep -q 'void \*\*config_data);' "$h"              || compat+=(-DSSC_NO_CONFIG_DATA)
+grep -A1 '(\*fill_caps)' "$h" | grep -q 'settings' || compat+=(-DSSC_NO_FILL_CAPS_SETTINGS)
+grep -q 'codec_plugin_log_topic' "$h"              || compat+=(-DSSC_NO_LOG_TOPIC)
+grep -q '(\*get_delay)' "$h"                       || compat+=(-DSSC_NO_GET_DELAY)
+
+info "building the plugin for PipeWire $ver${compat[*]:+ (compat: ${compat[*]})}"
+if ! cc -O2 -fPIC -shared -std=gnu11 -fvisibility=hidden -w -DCODEC_PLUGIN "${compat[@]}" \
+	-I"$SPA_INCLUDE" -I"$hdr" -I"$SRC_DIR/encoder/include" -I"$SRC_DIR/encoder/src" \
+	-o "$tmp/$SO" \
+	"$SRC_DIR/a2dp-codec-ssc.c" "$hdr/media-codecs.c" "$SRC_DIR"/encoder/src/*.c \
+	-Wl,--no-undefined -Wl,-z,defs -lm 2>"$tmp/build.log"; then
+	cat "$tmp/build.log" >&2
+	fail "build failed"
+fi
+
+install -m755 "$tmp/$SO" "$OUT_DIR/.$SO.new" || fail "cannot write to $OUT_DIR"
+mv -f "$OUT_DIR/.$SO.new" "$OUT_DIR/$SO" || fail "cannot install to $OUT_DIR"
+
+# keep only the current version in the cache, remember what was built
+find "$CACHE_DIR" -mindepth 1 -maxdepth 1 -type d ! -name "$ver" -exec rm -rf {} + 2>/dev/null
+echo "$stamp_val" > "$stamp_file"
+
+info "SSC plugin built for PipeWire $ver: $OUT_DIR/$SO"
+info "activate it with: systemctl --user restart wireplumber   (or log out and back in)"
+exit 0
