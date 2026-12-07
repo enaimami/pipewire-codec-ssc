@@ -7,7 +7,7 @@
 #   cd packaging/arch && makepkg -si
 
 pkgname=pipewire-codec-ssc
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Samsung Seamless Codec (SSC) Bluetooth A2DP codec for PipeWire, rebuilt automatically on upgrades"
 arch=(any)

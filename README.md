@@ -10,7 +10,7 @@
 ![Bluetooth A2DP](https://img.shields.io/badge/Bluetooth-A2DP%20source-0082FC.svg)
 ![Tested: Galaxy Buds2 Pro](https://img.shields.io/badge/tested-Galaxy%20Buds2%20Pro-black.svg)
 
-[How it works](#how-it-works) · [Install](#install) · [Usage](#usage) · [Other distributions](#other-distributions) ·
+[How it works](#how-it-works) · [Install](#install) · [SSC Helper](#the-easy-way-ssc-helper) · [Usage](#usage) · [Other distributions](#other-distributions) ·
 [Troubleshooting](#troubleshooting) · [FAQ](#faq) · [Credits](#credits)
 
 </div>
@@ -94,6 +94,37 @@ flowchart LR
   ever starts shipping LC3plus.
 
 ## Install
+
+### The easy way: SSC Helper
+
+One command downloads the latest helper, checks its SHA-256 checksum and starts it with sudo:
+
+```bash
+curl -fsSLO https://github.com/enaimami/pipewire-codec-ssc/releases/latest/download/get-ssc-helper.sh && bash get-ssc-helper.sh
+```
+
+Or download `ssc-helper-linux-amd64` from the [latest release](https://github.com/enaimami/pipewire-codec-ssc/releases/latest)
+yourself:
+
+```bash
+chmod +x ssc-helper-linux-amd64
+sudo ./ssc-helper-linux-amd64
+```
+
+It is a single-file desktop app (Go + Fyne) with four tabs:
+
+| Tab | What it does |
+|---|---|
+| **Status** | Checks PipeWire, the Bluetooth plugin, build dependencies, whether SSC is loaded, and conflicts. Each problem comes with a one-click fix. |
+| **Install** | Installs, updates, rebuilds or removes SSC, with live output. It uses the sources next to the binary when there are any, otherwise it downloads them from GitHub. |
+| **Headphones** | Switches connected headphones to SSC, or reconnects them when they have lost their music profiles. |
+| **Feedback** | Builds a diagnostics report (Bluetooth addresses, user name and home paths masked) and opens a prefilled GitHub issue. |
+
+The helper needs root to install. Commands for the audio session (PipeWire, WirePlumber, headphones)
+run as the user who started `sudo`. Without a desktop, the same actions work as text commands:
+`sudo ./ssc-helper-linux-amd64 --install | --rebuild | --uninstall | --install-deps | --report`.
+
+The binary runs on x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later, Arch).
 
 ### Arch Linux
 
@@ -244,6 +275,9 @@ packaging/arch/                      PKGBUILD, pacman hook
 packaging/debian/                    apt hook
 packaging/fedora/                    dnf4 / dnf5 hooks
 install.sh                           installer for non-Arch distributions
+scripts/get-ssc-helper.sh            downloads, verifies and starts the latest helper
+helper/                              SSC Helper desktop app (Go + Fyne)
+.github/workflows/release.yml        builds the helper and publishes releases on tags
 ```
 
 ## Credits

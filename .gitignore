@@ -9,3 +9,7 @@ packaging/arch/*.log
 *.o
 build/
 compile_flags.txt
+
+# ssc-helper build output
+helper/ssc-helper
+helper/ssc-helper-*

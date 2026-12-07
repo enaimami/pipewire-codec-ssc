@@ -1,0 +1,51 @@
+name: release
+
+# Push a tag like v0.2.0 to build ssc-helper and publish a GitHub release with it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  helper:
+    # An older Ubuntu keeps the glibc requirement low, so the binary runs on more distributions.
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: helper
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: helper/go.sum
+
+      - name: Install GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o ssc-helper-linux-amd64 .
+          ./ssc-helper-linux-amd64 --version
+          sha256sum ssc-helper-linux-amd64 > ssc-helper-linux-amd64.sha256
+          echo "glibc requirement: $(objdump -T ssc-helper-linux-amd64 | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=../docs/release-notes/${GITHUB_REF_NAME}.md
+          if [ -f "$notes" ]; then args=(--notes-file "$notes"); else args=(--generate-notes); fi
+          cp ../scripts/get-ssc-helper.sh .
+          gh release create "$GITHUB_REF_NAME" ssc-helper-linux-amd64 ssc-helper-linux-amd64.sha256 get-ssc-helper.sh \
+            --title "$GITHUB_REF_NAME" "${args[@]}"
