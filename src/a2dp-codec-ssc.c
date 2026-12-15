@@ -443,6 +443,12 @@ static int codec_increase_bitpool(void *data)
 	return this->rates[this->level];
 }
 
+/* PipeWire < 1.6 calls abr_process() without a NULL check (media-sink.c send_buffer) */
+static int codec_abr_process(void *data, size_t unsent)
+{
+	return -ENOTSUP;
+}
+
 /* MDCT window overlap (SSCE_OVERLAP): the encoder's lookahead */
 #define SSC_ENC_DELAY_SAMPLES 108
 
@@ -484,6 +490,7 @@ const struct media_codec a2dp_codec_ssc = {
 	.start_encode = codec_start_encode,
 	.encode = codec_encode,
 	.reduce_bitpool = codec_reduce_bitpool,
+	.abr_process = codec_abr_process,
 	.increase_bitpool = codec_increase_bitpool,
 	.set_log = codec_set_log,
 #ifndef SSC_NO_GET_DELAY
